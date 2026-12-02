@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-01a';
+const APP_VERSION = '2026-12-01b';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1035,8 +1035,12 @@ function fitField(){
   if(!twoCol) return;
   const r = svg.getBoundingClientRect(), mt = document.querySelector('.marktype');
   const below = mt ? mt.getBoundingClientRect().bottom - r.bottom : 44;
-  const sticky = getComputedStyle(svg.closest('.fieldcol')).position === 'sticky';
-  const top = sticky ? Math.min(r.top + scrollY, svg.closest('.fieldcol').getBoundingClientRect().top + scrollY + 10) : r.top + scrollY;
+  // where the field sits when the page is at its tallest point for it. A sticky field column stays pinned
+  // at its CSS 'top', so use that rather than where it happens to be right now (which changes as the page
+  // scrolls and made the field shrink a little after every pitch).
+  const col = svg.closest('.fieldcol'), cs = getComputedStyle(col);
+  const inCol = r.top - col.getBoundingClientRect().top;
+  const top = cs.position === 'sticky' ? (parseFloat(cs.top) || 0) + inCol : r.top + scrollY;
   const avail = innerHeight - top - below - 14;
   const w = Math.max(240, Math.min(r.width, avail * 400/312));
   if(w < r.width - 1){ svg.style.width = w + 'px'; svg.style.margin = '0 auto'; }
@@ -1135,7 +1139,7 @@ function renderLineup(){
       <select id="themeSel" class="ghost" style="max-width:420px;width:100%">
         ${[['auto','Match phone setting'],['light','Light'],['dark','Dark'],['sun','Sun: high contrast for daylight']].map(([v,l])=>`<option value="${v}" ${(S.theme||'auto')===v?'selected':''}>${l}</option>`).join('')}
       </select>
-      <label class="chk"><input type="checkbox" id="noZoom" ${S.noZoom!==false?'checked':''}> Turn off double-tap zoom</label>
+
       <label class="lbl">Pitch key</label>
       <div class="set">${S.pitches.map((n,i)=>`<span class="dot" style="background:${PCOL[i]}">${i+1}</span><input data-pitch="${i}" value="${esc(n)}" aria-label="Pitch ${i+1} name">`).join('')}</div>
       <label class="lbl">Team tools</label>
@@ -1151,8 +1155,18 @@ function renderLineup(){
 
 const VP_ZOOM = 'width=device-width, initial-scale=1, viewport-fit=cover';
 const VP_NOZOOM = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+// backup for browsers that still zoom on a quick double tap of plain page areas
+// (buttons, boxes, the field and text boxes are left alone so quick taps on them still count)
+let lastTap = 0;
+document.addEventListener('touchend', e=>{
+  const now = Date.now(), quick = now - lastTap < 350; lastTap = now;
+  if(!quick || e.touches.length) return;
+  if(e.target.closest && e.target.closest('button,a,input,textarea,select,label,#field,[data-ab],[data-drag],.order')) return;
+  e.preventDefault();
+}, {passive:false});
+document.addEventListener('dblclick', e=>e.preventDefault());
 function applyZoom(){
-  const off = S.noZoom !== false;
+  const off = true;   // double-tap zoom is always off in the app
   document.documentElement.classList.toggle('nozoom', off);
   document.querySelector('meta[name=viewport]').setAttribute('content', off ? VP_NOZOOM : VP_ZOOM);
 }
