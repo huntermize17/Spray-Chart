@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-01b';
+const APP_VERSION = '2026-12-01c';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1016,9 +1016,19 @@ function renderChart(){
         </div>
       </section>
     </div>`;
-  requestAnimationFrame(()=>{ fitOrder(); fitField(); });
+  keepOrder();
+  requestAnimationFrame(()=>{ fitOrder(); fitField(); keepOrder(); });
 }
 // shrink the names in the batting order strip a little at a time until all nine fit without cutting off
+// put the hitter strip back where it was, then make sure the selected hitter is showing
+function keepOrder(){
+  const o = document.querySelector('.order'); if(!o) return;
+  o.scrollLeft = orderScroll;
+  const on = o.querySelector('button.on'); if(!on) return;
+  const or = o.getBoundingClientRect(), br = on.getBoundingClientRect();
+  if(br.left < or.left || br.right > or.right) o.scrollLeft += (br.left + br.width/2) - (or.left + or.width/2);   // center it
+  orderScroll = o.scrollLeft;
+}
 function fitOrder(){
   const o = document.querySelector('.order'); if(!o) return;
   o.style.removeProperty('--chipfs');
@@ -1595,7 +1605,9 @@ function applyTheme(){
   else document.documentElement.setAttribute('data-theme', th);
   $('#sunBtn').setAttribute('aria-pressed', th==='sun');
 }
+let orderScroll = 0;   // where the hitter strip was scrolled to, kept across redraws
 function render(){
+  const o = document.querySelector('.order'); if(o) orderScroll = o.scrollLeft;
   applyTheme();
   
   $('#teamSel').innerHTML = S.teams.map((t,i)=>`<option value="${t.id}" ${t.id===S.teamId?'selected':''}>${esc(tName(t,i))}</option>`).join('')
