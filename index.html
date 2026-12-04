@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-04m';
+const APP_VERSION = '2026-12-04n';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1258,6 +1258,13 @@ function renderBackup(){
         <button class="ghost danger" data-restore="replace">Replace everything with a backup</button>
       </div>
       <p class="hint"><b>Add teams</b> keeps what is on this device and brings in the backup's teams, which is good for combining two phones. <b>Replace everything</b> wipes this device and puts the backup back exactly as it was, including the pitch key.</p>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2 class="bkh">Add at-bats to a team you already have</h2>
+      <label class="lbl" for="mergeTeam" style="margin-top:0">Add to</label>
+      <select id="mergeTeam" class="ghost" style="width:100%;max-width:420px">${S.teams.map((t,i)=>`<option value="${t.id}" ${t.id===S.teamId?'selected':''}>${esc(tName(t,i))}</option>`).join('')}</select>
+      <div class="btnrow"><button class="ghost" data-restore="merge">Choose a file to add</button></div>
+      <p class="hint">Use this for a new season of a team you already have, like this year's GameChanger file for South Panola. Hitters are matched by name and their new at-bats are added to the ones already there. Anyone new joins the lineup. At-bats already on the team are skipped, so adding the same file twice does no harm. Use the date choices when you make a PDF to show one season or all of them.</p>
       <input type="file" id="impFile" accept=".json,application/json" hidden>
     </div>
     <p class="hint" style="text-align:center;margin-top:16px">App version ${APP_VERSION}${document.documentElement.classList.contains('homeapp')?' · home screen app':''}</p>
@@ -1969,6 +1976,7 @@ $('#app').addEventListener('change', e=>{
     const inc = upgrade(d);
     const n = countData(inc.teams);
     const when = d.exportedAt ? ` from ${new Date(d.exportedAt).toLocaleString()}` : '';
+    if(restoreMode==='merge'){ mergeFile(inc); return; }
     if(restoreMode==='replace'){
       if(!confirm(`Replace EVERYTHING on this device with the backup${when}?\n\nBackup has ${n.teams} team(s), ${n.hitters} hitter(s), ${n.abs} at-bat(s).\nWhat's on this device now will be erased.`)) return;
       const keep = {theme:S.theme, noZoom:S.noZoom};
@@ -1995,6 +2003,64 @@ $('#app').addEventListener('change', e=>{
   r.readAsText(f);
 });
 
+
+/* ---------- add a file's at-bats to a team that's already here (a new season, say) ---------- */
+function sameHitter(a, b){
+  const n = s => String(s||'').toLowerCase().replace(/[^a-z ]/g,'').trim().split(/\s+/).filter(Boolean);
+  const x = n(a), y = n(b);
+  if(!x.length || !y.length) return false;
+  if(x.join(' ')===y.join(' ')) return true;
+  // "C. Crumpler" matches "Cash Crumpler"
+  return x[x.length-1]===y[y.length-1] && x[0][0]===y[0][0] && (x[0].length===1 || y[0].length===1);
+}
+const seasonOf = (t, st) => st && st.season ? String(st.season) : String(Math.max(0, ...t.players.flatMap(p=>p.abs.map(a=>a.ts ? new Date(a.ts).getFullYear() : 0))) || '');
+function mergeFile(inc){
+  const dst = S.teams.find(t=>t.id===(($('#mergeTeam')||{}).value || S.teamId));
+  const src = inc.teams.find(t=>t.players.some(p=>p.abs.length)) || inc.teams[0];
+  if(!dst || !src){ alert('Nothing to add from that file.'); return; }
+  const n = countData([src]);
+  if(!confirm(`Add ${n.abs} at-bat(s) from "${src.name||'the file'}" to ${tName(dst, S.teams.indexOf(dst))}?\n\nHitters are matched by name. At-bats already on the team are skipped.`)) return;
+  const abKey = a => `${a.ts||''}|${a.result||''}|${[...a.b,...a.s].filter(Boolean).length}|${a.mark?a.mark.t:''}`;
+  let added = 0, skipped = 0, newP = 0, overlap = 0;
+  src.players.forEach(sp=>{
+    if(!sp.abs.length && !(sp.steals||[]).length) return;
+    let dp = dst.players.find(p=>sameHitter(p.name, sp.name));
+    if(!dp){
+      dp = dst.players.find(p=>!p.name.trim() && !p.num && !p.abs.length);
+      if(!dp){ dp = blankPlayer(); dst.players.push(dp); }
+      dp.name = sp.name; newP++;
+    }
+    ['num','pos','bats','throws','runner'].forEach(k=>{ if(!dp[k] && sp[k]) dp[k] = sp[k]; });
+    if(sp.notes && !String(dp.notes||'').includes(sp.notes)) dp.notes = dp.notes ? dp.notes + '\n' + sp.notes : sp.notes;
+    const have = new Set(dp.abs.map(abKey));
+    let dupHere = 0;
+    sp.abs.forEach(a=>{
+      if(have.has(abKey(a))){ dupHere++; skipped++; return; }
+      dp.abs.push({...a, id:uid()}); have.add(abKey(a)); added++;
+    });
+    // steals and bunt tallies aren't dated, so only add them when none of this hitter's at-bats were already here
+    if(!dupHere){
+      if((sp.steals||[]).length) dp.steals = (dp.steals||[]).concat(sp.steals);
+      if((sp.hitruns||[]).length) dp.hitruns = (dp.hitruns||[]).concat(sp.hitruns);
+      dp.sacN = (dp.sacN||0) + (sp.sacN||0);
+      dp.dragN = (dp.dragN||0) + (sp.dragN||0);
+      (sp.sprays||[]).forEach(m=>{ (dp.sprays = dp.sprays||[]).push({...m, id:uid()}); });
+    } else if((sp.steals||[]).length || sp.sacN || sp.dragN) overlap++;
+    dp.abs.sort((x,y)=>(x.ts||0)-(y.ts||0));
+  });
+  // season pitching and fielding: the newest season shows in the report, older ones are kept
+  if(src.gcStats){
+    const ns = seasonOf(src, src.gcStats), inS = {...src.gcStats, season:ns};
+    const all = {...((dst.gcStats && dst.gcStats.seasons) || {})};
+    if(dst.gcStats){ const os = seasonOf(dst, dst.gcStats); const {seasons, ...old} = dst.gcStats; all[os] = {...old, season:os}; }
+    delete inS.seasons; all[ns] = inS;
+    const latest = Object.keys(all).sort().pop();
+    dst.gcStats = {...all[latest], seasons:all};
+  }
+  touch(dst); S.teamId = dst.id; dst.cur = null; dst.curAB = null;
+  save(); render();
+  alert(`Added ${added} at-bat(s)${newP?`, ${newP} new hitter(s)`:''}.${skipped?`\n${skipped} at-bat(s) were already on the team and were skipped.`:''}${overlap?`\nSteals and bunt tallies were not added for ${overlap} hitter(s) because part of the file was already on the team.`:''}`);
+}
 
 /* ---------- import spray charts from photos (Firebase AI Logic + Gemini) ---------- */
 const IMP = {team:'', newName:'', photos:[], busy:false, stage:'pick'};
@@ -2631,8 +2697,13 @@ function reportFront(doc, PL, reg, bold, base, team, ti, opt){
     pg = doc.addPage([W,H]);
     ctext('Scouting Report', W/2, 300, 34, reg);
     ctext(teamName, W/2, 352, 22, reg);
-    const GS = base.gcStats;
-    if(GS && GS.record) ctext(`Record: ${GS.record}`, W/2, 386, 14, reg);
+    let GS = base.gcStats;
+    // a PDF of one season shows that season's pitching and fielding
+    if(GS && GS.seasons && opt && opt.sel){
+      const yrs = [...new Set([...opt.sel].filter(k=>k!=='none').map(k=>k.slice(0,4)))];
+      if(yrs.length===1 && GS.seasons[yrs[0]]) GS = GS.seasons[yrs[0]];
+    }
+    if(GS && GS.record) ctext(`${GS.season ? GS.season+' record' : 'Record'}: ${GS.record}`, W/2, 386, 14, reg);
     const nPA = hitters.reduce((k,h)=>k+h.st.pa,0);
     const cy0 = GS && GS.record ? 414 : 386;
     ctext(`${hitters.length} hitter${hitters.length===1?'':'s'}, ${nPA} plate appearance${nPA===1?'':'s'}`, W/2, cy0, 13, reg, C.muted);
@@ -2643,7 +2714,7 @@ function reportFront(doc, PL, reg, bold, base, team, ti, opt){
     if(GS && Array.isArray(GS.pitching) && GS.pitching.length){
       pg = doc.addPage([W,H]);
       ctext('Pitching Summary', W/2, M+14, 20, reg);
-      ctext('Whole season' + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
+      ctext((GS.season ? GS.season + ' season' : 'Whole season') + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
       const ipTxt = o => `${Math.floor(o/3)}.${o%3}`, per7 = (n,o) => o ? (n*21/o).toFixed(2) : '-';
       const PC = [['Player',120],['App',26],['IP',32],['BF',28],['H',24],['R',24],['BB',24],['SO',24],['HBP',28],['WHIP',34],['RA/7',34],['SO/7',34],['BB/7',34],['S%',34]];
       const pk = (W-2*M) / PC.reduce((a,c)=>a+c[1],0); PC.forEach(c=>c[1]*=pk);
@@ -2658,7 +2729,7 @@ function reportFront(doc, PL, reg, bold, base, team, ti, opt){
     if(GS && GS.fielding && Array.isArray(GS.fielding.players) && GS.fielding.players.length){
       pg = doc.addPage([W,H]);
       ctext('Fielding Summary', W/2, M+14, 20, reg);
-      ctext('Whole season' + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
+      ctext((GS.season ? GS.season + ' season' : 'Whole season') + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
       const ORD = ['P','C','1B','2B','3B','SS','LF','CF','RF'];
       const list = GS.fielding.players.slice().sort((a,b)=>(b.e||0)-(a.e||0) || a.name.localeCompare(b.name));
       const rows = list.map(f=>[(f.num?'#'+f.num+' ':'')+f.name, f.e||0,
@@ -2734,13 +2805,15 @@ function presetKeys(id){
   const {keys, none} = rpt.info, all = [...keys, ...(none?['none']:[])];
   if(id==='all') return all;
   if(id==='last') return keys.slice(0,1);
+  if(/^y\d{4}$/.test(id)) return keys.filter(k=>k.startsWith(id.slice(1)));
   const n = id==='d7' ? 7 : 30, cut = new Date(); cut.setHours(0,0,0,0); cut.setDate(cut.getDate()-(n-1));
   return keys.filter(k=>keyDate(k) >= cut);
 }
 function drawReport(){
   const {info, sel} = rpt;
   const same = arr => arr.length===sel.size && arr.every(k=>sel.has(k));
-  const presets = [['all','All dates'],['last','Last game day'],['d7','Last 7 days'],['d30','Last 30 days']];
+  const years = [...new Set(info.keys.map(k=>k.slice(0,4)))].sort().reverse();
+  const presets = [['all','All dates'], ...(years.length>1 ? years.map(y=>['y'+y, y+' season']) : []), ['last','Last game day'],['d7','Last 7 days'],['d30','Last 30 days']];
   $('#rpresets').innerHTML = presets.map(([id,l])=>`<button data-rp="${id}" class="${same(presetKeys(id))&&presetKeys(id).length?'on':''}">${l}</button>`).join('');
   const fmt = k => keyDate(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year: keyDate(k).getFullYear()===new Date().getFullYear()?undefined:'numeric'});
   $('#rdays').innerHTML = info.keys.map(k=>`<label><input type="checkbox" data-rd="${k}" ${sel.has(k)?'checked':''}>${fmt(k)}<span class="rc">${info.days.get(k)} at-bat${info.days.get(k)===1?'':'s'}</span></label>`).join('')
