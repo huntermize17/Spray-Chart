@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-04i';
+const APP_VERSION = '2026-12-04m';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -3036,6 +3036,47 @@ async function exportPDF(btn, opt){
       let next = abGrid(p,0,gTop);
       const firstRh = (H-M-gTop)/Math.min(14, Math.floor((H-M-gTop)/17));
       while(next < p.abs.length){ pageHeader(p,i,true); next = abGrid(p,next,M+62,firstRh); }
+    }
+
+
+    // one 5 x 3 in index card with every hitter's suggested positioning, printed three to a page to hand out
+    {
+      const CW = 360, CH = 216, gap = 18, cx0 = (W-CW)/2;
+      const shortCall = n => n.replace(/ \(\d+ balls in play(, small sample)?\)\.?$/,'').replace(/\.$/,'')
+        .replace(/watch the drag bunt/,'drag bunt').replace(/corners in on bunt counts/,'corners in on bunts')
+        .replace(/OF in, balls in the air stay shallow/,'OF in');
+      const list = hitters.map(({p,i})=>({p,i,call:positionNote(p)})).filter(h=>h.call && !/^Need more/.test(h.call));
+      if(list.length){
+        pg = doc.addPage([W,H]);
+        text(`${teamName}: positioning card`, M, M-14, 9, bold, C.muted);
+        const cut = 'Three copies to hand out. Cut on the dashed lines. Each card is 5 x 3 in.';
+        text(cut, W-M-reg.widthOfTextAtSize(cut,8), M-13, 8, reg, C.muted);
+        for(let slot=0; slot<3; slot++){
+          const x = cx0, y = M + 18 + slot*(CH+gap);
+          pg.drawRectangle({x, y:H-y-CH, width:CW, height:CH, borderColor:C.muted, borderWidth:0.8, borderDashArray:[4,3]});
+          text(fit(`${teamName} positioning`,bold,9.5,CW-16), x+6, y+6, 9.5, bold);
+          line(x+5, y+19, x+CW-5, y+19, C.ink, 0.7);
+          // pick the biggest font where every hitter fits, letting long calls wrap to a second line
+          const nameW = 96, callW = CW-nameW-8, avail = CH-26;
+          const wrapC = (t,f,sz,w) => { const out=[]; let ln=''; t.split(' ').forEach(wd=>{ const tr = ln?ln+' '+wd:wd; if(ln && f.widthOfTextAtSize(tr,sz)>w){ out.push(ln); ln=wd; } else ln=tr; }); if(ln) out.push(ln); return out; };
+          let fsz = 9, rowsC;
+          for(; fsz >= 4.5; fsz -= 0.25){
+            rowsC = list.map(({p,i,call})=>({p,i,lines:wrapC(clean(shortCall(call)).replace(/(drag|straight|the|on) (bunts?|up|middle)/g,'$1\u00a0$2'),reg,fsz,callW).slice(0,2)}));
+            const need = rowsC.reduce((t,r)=>t + r.lines.length*fsz*1.18 + 3, 0);
+            if(need <= avail) break;
+          }
+          let yy = y+23, k = 0;
+          rowsC.forEach(({p,i,lines})=>{
+            const rh = lines.length*fsz*1.18 + 3;
+            if(k++ % 2) rect(x+3, yy-1, CW-6, rh, {color:C.head});
+            const nm = `${p.num?'#'+p.num+' ':''}${shortName(pName(p,i))}${p.bats?' ('+p.bats+')':''}`;
+            let nsz = fsz; while(nsz > 4.5 && bold.widthOfTextAtSize(clean(nm),nsz) > nameW-6) nsz -= 0.25;
+            text(fit(nm,bold,nsz,nameW-6), x+5, yy+1, nsz, bold);
+            lines.forEach((l,n)=>text(l, x+nameW, yy+1+n*fsz*1.18, fsz, reg));
+            yy += rh;
+          });
+        }
+      }
     }
 
     const bytes = await doc.save();
