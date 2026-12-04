@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-01c';
+const APP_VERSION = '2026-12-04b';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -653,7 +653,7 @@ function upgrade(d){
 }
 let S;
 try{ S = upgrade(JSON.parse(localStorage.getItem(KEY))); }catch(e){ S = defaults(); }
-if(S.tab==='import') S.tab = 'lineup';
+if(S.tab==='import' || S.tab==='gc') S.tab = 'lineup';
 // At-bats imported from paper charts before they were tagged (c.imp) look like app at-bats.
 // An import builds a whole batch of at-bats in the same instant; in the app you add them one at a time.
 // So any burst of 3+ at-bats created within 1.5 seconds of each other is marked as from paper.
@@ -665,7 +665,7 @@ function markPaperImports(t){
   t.players.forEach(p=>p.abs.forEach(a=>{ if(!a.ts && (a.b.some(Boolean) || a.s.some(Boolean) || a.result)) old.push(a); }));
   if(old.length && !old.some(a=>a.s.some(x=>x && x.fl))) old.forEach(a=>{ a.imp = true; });
   const all = [];
-  t.players.forEach(p=>p.abs.forEach(a=>{ if(a.ts) all.push(a); }));
+  t.players.forEach(p=>p.abs.forEach(a=>{ if(a.ts && !a.gc) all.push(a); }));
   all.sort((x,y)=>x.ts-y.ts);
   let run = [];
   const flush = () => { if(run.length >= 3) run.forEach(a=>{ a.imp = true; }); run = []; };
@@ -874,7 +874,7 @@ function battingLine(p){
   return {pa, ab, h, tb, bb, hbp, sf, avg:fmt(h,ab), obp:fmt(h+bb+hbp, ab+bb+hbp+sf), slg:fmt(tb,ab)};
 }
 function swingMiss(p){
-  let swings = 0, misses = 0, abs = 0; const byPitch = [0,0,0,0,0], swingsBy = [0,0,0,0,0];
+  let swings = 0, misses = 0, abs = 0; const byPitch = [0,0,0,0,0,0], swingsBy = [0,0,0,0,0,0];
   // only at-bats charted in the app count. Paper imports are left out (a circle there means swung at, not missed).
   p.abs.forEach(a=>{
     if(a.imp || a.noSeq) return;
@@ -884,10 +884,10 @@ function swingMiss(p){
     const lastQ = Math.max(...ps.map(x=>x.q));
     a.s.forEach(x=>{
       if(!x || !x.sw) return;
-      swings++; if(x.c>=1 && x.c<=5) swingsBy[x.c-1]++;
+      swings++; swingsBy[x.c>=1 && x.c<=5 ? x.c-1 : 5]++;
       if(x.fl) return;
       if(x.q===lastQ && !isK(a.result)) return;   // contact on the final pitch
-      misses++; if(x.c>=1 && x.c<=5) byPitch[x.c-1]++;
+      misses++; byPitch[x.c>=1 && x.c<=5 ? x.c-1 : 5]++;
     });
   });
   return {swings, misses, abs, byPitch, swingsBy, pct: swings ? Math.round(100*misses/swings) : null};
@@ -997,7 +997,7 @@ function renderChart(){
       <div class="notes"><label class="lbl" for="notes" style="margin-top:0">Notes</label><textarea id="notes" placeholder="Tendencies, approach, what he chases">${esc(p.notes)}</textarea></div>
     </div>
       <section class="abcol">
-        <div class="abhead"><h3>At-bats</h3><span style="display:flex;gap:6px"><button class="ghost" id="scout">Scouting report</button><button class="ghost" id="pdf">Team PDF</button><button class="primary" id="newAB">New at-bat</button></span></div>
+        <div class="abhead"><h3>At-bats</h3><span style="display:flex;gap:6px"><button class="ghost" id="scout">Scouting report</button><button class="ghost" id="full">Full report</button><button class="ghost" id="pdf">Team PDF</button><button class="primary" id="newAB">New at-bat</button></span></div>
         <datalist id="results">${RESULTS.map(r=>`<option value="${r}">`).join('')}</datalist>
         <div id="abs">${abs}</div>
       </section>
@@ -1063,8 +1063,9 @@ addEventListener('resize', ()=>{ clearTimeout(fitTimer); fitTimer = setTimeout((
 if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>{ fitOrder(); fitField(); });
 function boxBtn(a,kind,i){
   const v = a[kind][i];
-  const lbl = `${kind==='b'?'Ball':'Strike'} box ${i+1}${v?`, pitch ${v.c}${v.fl?', foul ball':v.sw?', swung at':''}`:', empty'}`;
-  return `<button class="box ${v?'f':''}" data-ab="${a.id}" data-k="${kind}" data-i="${i}" aria-label="${lbl}" ${v?`style="color:${PCOL[v.c-1]}"`:''}>${v?`${a.noSeq?'':`<sup>${v.q}</sup>`}${v.fl?`${v.c}<span class="flb" aria-hidden="true">F</span>`:v.sw?`<span class="swc">${v.c}</span>`:v.c}`:''}</button>`;
+  const lbl = `${kind==='b'?'Ball':'Strike'} box ${i+1}${v?`, ${v.c?'pitch '+v.c:'pitch type not known'}${v.fl?', foul ball':v.sw?', swung at':''}`:', empty'}`;
+  const pc = v ? (v.c ? v.c : '•') : '';
+  return `<button class="box ${v?'f':''}" data-ab="${a.id}" data-k="${kind}" data-i="${i}" aria-label="${lbl}" ${v?`style="color:${v.c?PCOL[v.c-1]:'var(--ink)'}"`:''}>${v?`${a.noSeq?'':`<sup>${v.q}</sup>`}${v.fl?`${pc}<span class="flb" aria-hidden="true">F</span>`:v.sw?`<span class="swc">${pc}</span>`:pc}`:''}</button>`;
 }
 function abCard(a,i){
   const n = a.b.filter(Boolean).length + a.s.filter(Boolean).length;
@@ -1155,6 +1156,7 @@ function renderLineup(){
       <label class="lbl">Team tools</label>
       <div class="btnrow">
         <button class="ghost" id="scout">Scouting report</button>
+        <button class="ghost" id="full">Full scouting report</button>
         <button class="ghost" id="pdf">Download team PDF</button>
         <button class="ghost" id="print">Print</button>
         <button class="ghost danger" id="clearABs">Clear all at-bats</button>
@@ -1922,6 +1924,7 @@ $('#app').addEventListener('click', e=>{
     if(confirm(`Remove ${pName(p,i)}${p.abs.length?` and ${p.abs.length} at-bat(s)`:''}?`)){ T().players.splice(i,1); save(); render(); } return; }
   if(el = q('#pdf')){ openReport('pdf', el); return; }
   if(el = q('#scout')){ openReport('scout', el); return; }
+  if(el = q('#full')){ openReport('full', el); return; }
   if(el = q('[data-addcount]')){ openCount(el.dataset.addcount, el.dataset.l); return; }
   if(el = q('[data-rmcount]')){ const p=player(), list=p[el.dataset.rmcount]||[], i=list.lastIndexOf(el.dataset.c);
     if(i>=0){ list.splice(i,1); save(); const y=scrollY; render(); scrollTo(0,y); } return; }
@@ -2530,6 +2533,206 @@ $('#app').addEventListener('click', e=>{
   if(el.dataset.impretry){ IMP.photos[+el.dataset.impretry].status = 'wait'; readPhotos(); return; }
 });
 
+/* ---------- full scouting report: hitting summary, zone spray charts, a page per hitter ---------- */
+const ZONES = ['LF','CF','RF','3B','SS','2B','1B','PC'];
+// which zone a mark is in. Home plate is at (200,300); the infield dirt edge is 130 out.
+function zoneOf(m){
+  const dx = m.x-200, dy = 300-m.y, d = Math.hypot(dx,dy), a = Math.atan2(dx,dy)*180/Math.PI;
+  if(d < 75 && Math.abs(a) < 15) return 'PC';
+  if(d <= 135) return a < -22.5 ? '3B' : a < 0 ? 'SS' : a < 22.5 ? '2B' : '1B';
+  return a < -15 ? 'LF' : a <= 15 ? 'CF' : 'RF';
+}
+function fullStats(p){
+  const bl = battingLine(p);
+  let k = 0, hr = 0, xbh = 0;
+  p.abs.forEach(a=>{
+    const r = String(a.result||'').trim().toUpperCase(); if(!r) return;
+    if(/^(K|SO|ꓘ)/.test(r)) k++;
+    const m = r.match(/^(2B|3B|HR)/); if(m){ xbh++; if(m[1]==='HR') hr++; }
+  });
+  const marks = p.abs.filter(a=>a.mark).map(a=>a.mark).concat((p.sprays||[]).filter(m=>m && m.t));
+  const z = {}; ZONES.forEach(k=>z[k]=0); marks.forEach(m=>z[zoneOf(m)]++);
+  const gb = marks.filter(m=>m.t==='GB').length;
+  // swing decisions by count, from at-bats whose pitch order is known
+  const sw = {}; COUNTS.forEach(c=>sw[c]=[0,0,0]);   // [swings, called strikes, pitches]
+  p.abs.forEach(a=>{
+    if(a.noSeq) return;
+    const ps = [...a.b.map(x=>x&&{...x,row:'b'}), ...a.s.map(x=>x&&{...x,row:'s'})].filter(Boolean).sort((x,y)=>x.q-y.q);
+    let b = 0, s = 0;
+    ps.forEach(x=>{
+      const e = sw[`${Math.min(b,3)}-${Math.min(s,2)}`];
+      e[2]++;
+      if(x.row==='s'){ if(x.sw) e[0]++; else e[1]++; }
+      if(x.row==='b') b++; else if(!(x.fl && s>=2)) s++;
+    });
+  });
+  const num = (n,d) => d ? n/d : 0;
+  const obp = num(bl.h+bl.bb+bl.hbp, bl.ab+bl.bb+bl.hbp+bl.sf), slg = num(bl.tb, bl.ab);
+  return {...bl, k, hr, xbh, sba:(p.steals||[]).length, bunts:(p.sacN||0)+(p.dragN||0), marks:marks.length, gb, z, sw,
+    ba:num(bl.h,bl.ab), obpN:obp, slgN:slg, ops:obp+slg, kp:num(k,bl.pa), bbp:num(bl.bb,bl.pa), gbp:num(gb,marks.length)};
+}
+async function exportFull(btn, opt){
+  const base = T(), ti = S.teams.indexOf(base), team = teamForReport(base, opt);
+  const hitters = team.players.map((p,i)=>({p,i,st:fullStats(p)})).filter(h=>h.st.pa>0).sort((a,b)=>b.st.pa-a.st.pa || a.i-b.i);
+  if(!hitters.length){ alert('There are no at-bats with results yet for this team.'); return; }
+  const label = btn.textContent; btn.textContent = 'Making PDF...'; btn.disabled = true;
+  try{
+    const {PDFDocument, StandardFonts, rgb} = await loadPdfLib();
+    const doc = await PDFDocument.create();
+    const reg = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const hex = h => rgb(parseInt(h.slice(1,3),16)/255, parseInt(h.slice(3,5),16)/255, parseInt(h.slice(5,7),16)/255);
+    const C = {ink:hex('#1D2B4A'), muted:hex('#66708A'), line:hex('#C9CED8'), head:hex('#E6E8EC'), white:hex('#FFFFFF'), black:hex('#000000'),
+      pill:hex('#F1F1F1'), pillB:hex('#BBBBBB'), box:hex('#CCCCCC'), shade:['#FFFFFF','#C7E0A3','#82B07E','#5A8A6C'].map(hex)};
+    const W=612, H=792, M=36;
+    const clean = t => String(t??'').replace(/ꓘ/g,'KL').replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/[\u2013\u2014]/g,'-').replace(/[^\x20-\x7E\xA0-\xFF]/g,'?');
+    const fit = (t,f,sz,max) => { t=clean(t); if(f.widthOfTextAtSize(t,sz)<=max) return t; while(t && f.widthOfTextAtSize(t+'...',sz)>max) t=t.slice(0,-1); return t+'...'; };
+    let pg;
+    const text = (t,x,y,sz,f=reg,color=C.ink)=>pg.drawText(clean(t),{x,y:H-y-sz*0.75,size:sz,font:f,color});
+    const ctext = (t,cx,y,sz,f=reg,color=C.ink)=>text(t,cx-f.widthOfTextAtSize(clean(t),sz)/2,y,sz,f,color);
+    const rect = (x,y,w,h,o)=>pg.drawRectangle({x,y:H-y-h,width:w,height:h,...o});
+    const wrap = (t,f,sz,w) => { const out=[]; let ln=''; clean(t).split(/\s+/).filter(Boolean).forEach(wd=>{ const tr = ln?ln+' '+wd:wd; if(ln && f.widthOfTextAtSize(tr,sz)>w){ out.push(ln); ln=wd; } else ln=tr; }); if(ln) out.push(ln); return out; };
+    const teamName = clean(tName(team,ti));
+    const today = new Date().toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+    const f3 = v => v.toFixed(3), pc = v => (v*100).toFixed(1)+'%', who = ({p,i}) => (p.num?'#'+p.num+' ':'') + pName(p,i);
+    const slash = st => `${f3(st.ba)}/${f3(st.obpN)}/${f3(st.slgN)}`;
+
+    // spray fan: 3 outfield zones, 4 infield wedges, P/C under home plate. (hx,hy) is home plate, top-based.
+    const shadeOf = v => v>=0.35 ? C.shade[3] : v>=0.20 ? C.shade[2] : v>=0.10 ? C.shade[1] : C.shade[0];
+    const P = (r,a) => [r*Math.sin(a*Math.PI/180), -r*Math.cos(a*Math.PI/180)];
+    const sector = (r0,r1,a0,a1) => { const [x1,y1]=P(r1,a0),[x2,y2]=P(r1,a1);
+      if(!r0) return `M0,0 L${x1},${y1} A${r1},${r1} 0 0 1 ${x2},${y2} Z`;
+      const [x3,y3]=P(r0,a1),[x4,y4]=P(r0,a0);
+      return `M${x4},${y4} L${x1},${y1} A${r1},${r1} 0 0 1 ${x2},${y2} L${x3},${y3} A${r0},${r0} 0 0 0 ${x4},${y4} Z`; };
+    const pill = (t,cx,cy,sz) => { const w = bold.widthOfTextAtSize(t,sz)+sz*1.1, h = sz*1.55;
+      pg.drawEllipse({x:cx, y:H-cy, xScale:w/2, yScale:h/2, color:C.pill, borderColor:C.pillB, borderWidth:0.5});
+      ctext(t,cx,cy-sz*0.4,sz,bold,C.black); };
+    function fan(hx, hy, R, st, sz){
+      const tot = st.marks, v = k => tot ? st.z[k]/tot : 0, ri = R*0.45;
+      const draw = (k,r0,r1,a0,a1) => pg.drawSvgPath(sector(r0,r1,a0,a1),{x:hx, y:H-hy, color:shadeOf(Math.round(v(k)*100)/100), borderColor:C.black, borderWidth:0.6});
+      draw('LF',ri,R,-45,-15); draw('CF',ri,R,-15,15); draw('RF',ri,R,15,45);
+      draw('3B',0,ri,-45,-22.5); draw('SS',0,ri,-22.5,0); draw('2B',0,ri,0,22.5); draw('1B',0,ri,22.5,45);
+      const lab = {LF:[ri+(R-ri)*0.55,-30], CF:[ri+(R-ri)*0.5,0], RF:[ri+(R-ri)*0.55,30], '3B':[ri*0.75,-35], SS:[ri*0.78,-11], '2B':[ri*0.78,11], '1B':[ri*0.75,35]};
+      Object.entries(lab).forEach(([k,[r,a]])=>{ if(tot && st.z[k]){ const [x,y] = P(r,a); pill(Math.round(v(k)*100)+'%', hx+x, hy+y, sz); } });
+      pill(`P/C ${tot?Math.round(v('PC')*100):0}%`, hx, hy+sz*1.9, sz);
+    }
+    function table(x, y, cols, rows, opts={}){
+      const rh = opts.rh || 17, fs = opts.fs || 7.5;
+      let cx = x;
+      cols.forEach(([h,w],j)=>{ rect(cx,y,w,rh,{color:C.head,borderColor:C.black,borderWidth:0.6});
+        if(j===0 && opts.leftFirst) text(h,cx+3,y+rh/2-fs*0.4,fs,bold); else ctext(h,cx+w/2,y+rh/2-fs*0.4,fs,bold); cx += w; });
+      y += rh;
+      rows.forEach((r,ri)=>{
+        const last = opts.boldLast && ri===rows.length-1;
+        cx = x;
+        cols.forEach(([h,w],j)=>{ rect(cx,y,w,rh,last?{color:C.head,borderColor:C.black,borderWidth:0.6}:{borderColor:C.black,borderWidth:0.6});
+          const f = last ? bold : reg, v = String(r[j]);
+          if(j===0 && opts.leftFirst) text(fit(v,f,fs,w-5),cx+3,y+rh/2-fs*0.4,fs,f); else ctext(v,cx+w/2,y+rh/2-fs*0.4,fs,f); cx += w; });
+        y += rh;
+      });
+      return y;
+    }
+
+    // cover
+    pg = doc.addPage([W,H]);
+    ctext('Scouting Report', W/2, 300, 34, reg);
+    ctext(teamName, W/2, 352, 22, reg);
+    const nPA = hitters.reduce((k,h)=>k+h.st.pa,0);
+    ctext(`${hitters.length} hitter${hitters.length===1?'':'s'}, ${nPA} plate appearance${nPA===1?'':'s'}`, W/2, 386, 13, reg, C.muted);
+    if(opt) ctext(opt.label, W/2, 406, 11, reg, C.muted);
+    ctext(today, W/2, opt?424:406, 11, reg, C.muted);
+
+    // hitting summary
+    const SC = [['Player',112],['PA',24],['AB',24],['H',22],['K',22],['BB',22],['HBP',25],['HR',22],['XBH',25],['SBA',25],['BA',30],['OBP',30],['SLG',30],['OPS',31],['K%',30],['BB%',30],['GB%',30],['Bunts',27]];
+    const sk = (W-2*M) / SC.reduce((a,c)=>a+c[1],0); SC.forEach(c=>c[1]*=sk);
+    const T0 = {pa:0,ab:0,h:0,k:0,bb:0,hbp:0,hr:0,xbh:0,sba:0,tb:0,sf:0,bunts:0,gb:0,marks:0};
+    hitters.forEach(({st})=>Object.keys(T0).forEach(k=>T0[k]+=st[k]));
+    const tOBP = (T0.h+T0.bb+T0.hbp)/Math.max(1,T0.ab+T0.bb+T0.hbp+T0.sf), tSLG = T0.tb/Math.max(1,T0.ab);
+    const rowOf = h => { const s = h.st; return [who(h),s.pa,s.ab,s.h,s.k,s.bb,s.hbp,s.hr,s.xbh,s.sba,f3(s.ba),f3(s.obpN),f3(s.slgN),f3(s.ops),pc(s.kp),pc(s.bbp),s.marks?pc(s.gbp):'-',s.bunts]; };
+    const allRows = hitters.map(rowOf);
+    allRows.push(['TEAM TOTALS',T0.pa,T0.ab,T0.h,T0.k,T0.bb,T0.hbp,T0.hr,T0.xbh,T0.sba,f3(T0.h/Math.max(1,T0.ab)),f3(tOBP),f3(tSLG),f3(tOBP+tSLG),pc(T0.k/Math.max(1,T0.pa)),pc(T0.bb/Math.max(1,T0.pa)),T0.marks?pc(T0.gb/T0.marks):'-',T0.bunts]);
+    const per = 36;
+    for(let k=0; k<allRows.length; k+=per){
+      pg = doc.addPage([W,H]);
+      ctext('Hitting Summary', W/2, M+14, 20, reg);
+      if(opt) ctext(opt.label, W/2, M+40, 9, reg, C.muted);
+      table(M, M+60, SC, allRows.slice(k,k+per), {leftFirst:true, boldLast: k+per>=allRows.length, rh:18, fs:7.2});
+    }
+    pg = doc.getPages()[doc.getPageCount()-1];
+    const foot = 'SBA = steal attempts logged under Steals. Bunts = Sac + Drag tallies. GB% = ground balls / balls in play with a spray mark. K% and BB% are per plate appearance.';
+    wrap(foot, reg, 7.5, W-2*M).forEach((l,k)=>text(l, M, H-M-24+k*10, 7.5, reg, C.muted));
+
+    // spray chart pages, six hitters each
+    const charted = hitters.filter(h=>h.st.marks>0);
+    const pages = []; for(let k=0;k<charted.length;k+=6) pages.push(charted.slice(k,k+6));
+    pages.forEach((grp,pi)=>{
+      pg = doc.addPage([W,H]);
+      ctext('Spray Charts', W/2, M+10, 22, bold);
+      ctext(`Page ${pi+1} of ${pages.length}`, W/2, M+38, 8, reg, C.muted);
+      grp.forEach((h,k)=>{
+        const bw = 262, bh = 212, bx = M+4+(k%2)*(bw+16), by = M+56+Math.floor(k/2)*(bh+10);
+        pg.drawRectangle({x:bx, y:H-by-bh, width:bw, height:bh, borderColor:C.box, borderWidth:1});
+        text(fit(who(h),bold,11,bw-16), bx+8, by+8, 11, bold);
+        text(fit(`${slash(h.st)}  GB ${h.st.marks?pc(h.st.gbp):'-'}  XBH ${h.st.xbh}  Bunts ${h.st.bunts}  PA ${h.st.pa}`,reg,7.2,bw-16), bx+8, by+24, 7.2, reg, C.muted);
+        fan(bx+bw/2, by+bh-26, 122, h.st, 5.6);
+      });
+    });
+
+    // one page per hitter
+    const CNT = ['0-0','0-1','0-2','1-0','1-1','1-2','2-0','2-1','2-2','3-0','3-1','3-2'];
+    hitters.forEach(h=>{
+      const {p,st} = h;
+      pg = doc.addPage([W,H]);
+      text(fit(`${p.num?'#'+p.num+' | ':''}${pName(p,h.i)}`,bold,20,W-2*M), M, M+4, 20, bold);
+      const rn = RUNNER.find(r=>r[0]===p.runner);
+      const meta = [p.pos&&`Pos ${p.pos}`, p.bats&&`Bats ${p.bats}`, p.throws&&`Throws ${p.throws}`, rn&&`Runner ${rn[1]}`].filter(Boolean).join('    ');
+      if(meta) text(meta, M, M+30, 10, reg, C.muted);
+      // big spray chart on the left
+      fan(M+150, M+340, 200, st, 8.5);
+      text(`${st.marks} ball${st.marks===1?'':'s'} in play with a spray mark`, M+40, M+372, 8, reg, C.muted);
+      // stats and swing decisions on the right
+      const x = 352, w = W-M-x;
+      text('Stats', x, M+70, 13, bold);
+      const grid = (y, heads, vals) => { const cw = w/heads.length;
+        heads.forEach((hd,j)=>{ rect(x+j*cw,y,cw,17,{color:C.head,borderColor:C.black,borderWidth:0.6}); ctext(hd,x+j*cw+cw/2,y+5,7.5,bold);
+          rect(x+j*cw,y+17,cw,17,{borderColor:C.black,borderWidth:0.6}); ctext(String(vals[j]),x+j*cw+cw/2,y+22,8.5); });
+        return y+34; };
+      let y = M+88;
+      y = grid(y,['PA','AB','H','K','BB'],[st.pa,st.ab,st.h,st.k,st.bb]);
+      y = grid(y,['HR','XBH','SBA','Bunts','HBP'],[st.hr,st.xbh,st.sba,st.bunts,st.hbp]);
+      y = grid(y,['BA','OBP','SLG','OPS'],[f3(st.ba),f3(st.obpN),f3(st.slgN),f3(st.ops)]);
+      y = grid(y,['K%','BB%','GB%'],[pc(st.kp),pc(st.bbp),st.marks?pc(st.gbp):'-']);
+      y += 18; text('Swing Decisions', x, y, 13, bold); y += 18;
+      const rows = CNT.map(c=>{ const [s,tk,n] = st.sw[c]; return [c, n?Math.round(100*s/n)+'%':'-', n?Math.round(100*tk/n)+'%':'-', n]; });
+      const seen = CNT.reduce((k,c)=>k+st.sw[c][2],0);
+      y = table(x, y, [['Count',40],['Swing %',52],['Take K %',52],['n',36]], rows, {rh:14, fs:7.5});
+      wrap(seen ? 'Swing % and Take K % = share of pitches at that count he swung at, or took for a called strike. n = pitches seen at that count.' : 'No at-bats with the pitch order known yet, so swing decisions are blank.', reg, 6.8, w).forEach((l,k)=>text(l,x,y+6+k*9,6.8,reg,C.muted));
+      // positioning, steals and notes under the chart
+      let ny = M+400;
+      const block = (lab, body) => { if(!body) return; text(lab, M, ny, 10, bold); const lw = bold.widthOfTextAtSize(lab,10)+5;
+        wrap(body, reg, 9.5, 300-lw).forEach((l,k)=>{ text(l, M+lw, ny+k*12, 9.5); }); ny += 12*Math.max(1,wrap(body,reg,9.5,300-lw).length) + 6; };
+      const pn = positionNote(p);
+      block('Positioning:', pn && !/^Need more/.test(pn) ? pn : '');
+      const tally = list => { const t={}; (list||[]).forEach(c=>t[c]=(t[c]||0)+1); return COUNTS.filter(c=>t[c]).map(c=>t[c]>1?`${c} x${t[c]}`:c).join(', '); };
+      block('Steals:', tally(p.steals));
+      block('H&R:', tally(p.hitruns));
+      if(String(p.notes||'').trim()){
+        text('Notes', M, ny+4, 12, bold); ny += 20;
+        wrap(p.notes, reg, 9.5, 300).slice(0,14).forEach((l,k)=>text(l, M, ny+k*12, 9.5));
+      }
+    });
+
+    const bytes = await doc.save();
+    const blob = new Blob([bytes],{type:'application/pdf'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `${teamName.replace(/\W+/g,'-').replace(/^-|-$/g,'').toLowerCase()||'team'}-full-scouting-report.pdf`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }catch(err){
+    console.error(err);
+    alert("Couldn't make the PDF. The PDF tool loads from the internet the first time, so check your connection and try again.");
+  }finally{ btn.textContent = label; btn.disabled = false; }
+}
+
 /* ---------- team PDF ---------- */
 const PDFLIB_SRC = ['https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
                     'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'];
@@ -2553,11 +2756,12 @@ function teamDays(team){
   return {keys:[...days.keys()].sort().reverse(), days, none};
 }
 let rpt = null;   // {kind, btn, sel:Set of day keys plus 'none'}
+const reportFn = kind => kind==='pdf' ? exportPDF : kind==='full' ? exportFull : exportScout;
 function openReport(kind, btn){
   const info = teamDays(T());
-  if(!info.keys.length){ (kind==='pdf'?exportPDF:exportScout)(btn); return; }   // nothing dated yet: no choice to make
+  if(!info.keys.length){ reportFn(kind)(btn); return; }   // nothing dated yet: no choice to make
   rpt = {kind, btn, info, sel:new Set([...info.keys, ...(info.none?['none']:[])])};
-  $('#rsheetTitle').textContent = kind==='pdf' ? 'Team PDF: which at-bats?' : 'Scouting report: which at-bats?';
+  $('#rsheetTitle').textContent = kind==='pdf' ? 'Team PDF: which at-bats?' : kind==='full' ? 'Full scouting report: which at-bats?' : 'Scouting report: which at-bats?';
   drawReport();
   $('#rsheet').classList.add('open'); $('#rsheet').setAttribute('aria-hidden','false');
 }
@@ -2591,7 +2795,7 @@ document.addEventListener('click', e=>{
     const {kind, btn, info, sel} = rpt;
     const all = info.keys.every(k=>sel.has(k)) && (!info.none || sel.has('none'));
     const opt = all ? null : {sel:new Set(sel), label: rangeLabel(sel, info)};
-    closeReport(); (kind==='pdf'?exportPDF:exportScout)(btn, opt); return;
+    closeReport(); reportFn(kind)(btn, opt); return;
   }
 });
 document.addEventListener('change', e=>{
@@ -2682,9 +2886,10 @@ async function exportPDF(btn, opt){
           for(let b=0;b<BOXES;b++){
             const bx=x+24+b*bw, v=a[kind][b];
             rect(bx,yy,bw,bh,{borderColor:C.line,borderWidth:0.6});
-            if(v){ ctext(v.c,bx+bw/2,yy+2,7,bold,C.p[v.c-1]);
+            if(v){ const vc = C.p[v.c-1] || C.ink;
+              if(v.c) ctext(v.c,bx+bw/2,yy+2,7,bold,vc); else pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:1.4,color:C.ink});
               if(v.fl) text('F',bx+bw-3.6,yy+bh-5.2,4.5,bold,C.ink);
-              else if(v.sw) pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:Math.min(bw,bh)/2-0.6,borderColor:C.p[v.c-1],borderWidth:0.8}); }
+              else if(v.sw) pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:Math.min(bw,bh)/2-0.6,borderColor:vc,borderWidth:0.8}); }
           }
         });
         const rx=x+24+BOXES*bw+3, rw=cw-(24+BOXES*bw+3)-6;
@@ -2757,9 +2962,10 @@ async function exportPDF(btn, opt){
       ['Balls','Strikes','Swung','Foul','Miss','Total'].forEach((h,j)=>ctext(h, cx(j), ty, 7, bold, j===0?C.ball:j===1||j===4?C.strike:C.muted));
       text('Pitch',tx,ty,7.5,bold,C.muted);
       ty+=12;
-      const t = Array.from({length:5},()=>({b:0,s:0,w:0,f:0}));
-      p.abs.forEach(a=>{ a.b.forEach(x=>x&&t[x.c-1].b++); a.s.forEach(x=>{ if(x){ t[x.c-1].s++; if(x.sw) t[x.c-1].w++; if(x.fl) t[x.c-1].f++; } }); });
-      const rowVals = k => [t[k].b, t[k].s, t[k].w, t[k].f, smP.byPitch[k], t[k].b+t[k].s];
+      const t = Array.from({length:6},()=>({b:0,s:0,w:0,f:0}));
+      const ti = c => c>=1 && c<=5 ? c-1 : 5;   // 5 = no pitch type (GameChanger at-bats)
+      p.abs.forEach(a=>{ a.b.forEach(x=>x&&t[ti(x.c)].b++); a.s.forEach(x=>{ if(x){ const k=ti(x.c); t[k].s++; if(x.sw) t[k].w++; if(x.fl) t[k].f++; } }); });
+      const rowVals = k => [t[k].b, t[k].s, t[k].w, t[k].f, smP.byPitch[k]||0, t[k].b+t[k].s];
       S.pitches.forEach((nm,k)=>{
         line(tx,ty-3,W-M,ty-3);
         rect(tx,ty,11,11,{color:C.p[k]}); ctext(k+1,tx+5.5,ty+2,8,bold,C.white);
@@ -2767,10 +2973,16 @@ async function exportPDF(btn, opt){
         rowVals(k).forEach((v,j)=>ctext(v,cx(j),ty+1,9.5));
         ty+=13;
       });
+      if(t[5].b+t[5].s){
+        line(tx,ty-3,W-M,ty-3);
+        text('No type (GC)',tx,ty+1,9.5,reg,C.muted);
+        rowVals(5).forEach((v,j)=>ctext(v,cx(j),ty+1,9.5,reg,C.muted));
+        ty+=13;
+      }
       // totals for all pitches
       line(tx,ty-3,W-M,ty-3,C.ink,1);
       text('All pitches',tx,ty+1,9.5,bold);
-      [0,1,2,3,4,5].map(j=>[0,1,2,3,4].reduce((sum,k)=>sum+rowVals(k)[j],0)).forEach((v,j)=>ctext(v,cx(j),ty+1,9.5,bold));
+      [0,1,2,3,4,5].map(j=>[0,1,2,3,4,5].reduce((sum,k)=>sum+rowVals(k)[j],0)).forEach((v,j)=>ctext(v,cx(j),ty+1,9.5,bold));
       ty+=13;
       line(tx,ty-3,W-M,ty-3);
       const bl = battingLine(p);
