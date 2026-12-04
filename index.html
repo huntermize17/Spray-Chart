@@ -622,7 +622,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-04b';
+const APP_VERSION = '2026-12-04d';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1385,6 +1385,7 @@ function snapErr(err){
 }
 function fromRemote(id, r, loc){
   const t = {id, name:r.name||'', players:JSON.parse(r.data||'[]'), cur:loc?loc.cur:null, curAB:loc?loc.curAB:null, updatedAt:r.updatedAt||0};
+  try{ if(r.stats) t.gcStats = JSON.parse(r.stats); else if(loc && loc.gcStats && r.stats===undefined) t.gcStats = loc.gcStats; }catch(e){}
   t.players.forEach(p=>p.abs.forEach(a=>['b','s'].forEach(k=>{ a[k] = Array.from({length:Math.max(BOXES,a[k].length)},(_,i)=>a[k][i]||null); })));
   markPaperImports(t);
   t._sig = teamSig(t);
@@ -1455,7 +1456,7 @@ async function upload(){
     if((t.updatedAt||0) > (cloud.remoteAt[t.id]||0)){
       const prev = cloud.remoteData[t.id];
       if(prev) keepHistory(t.id, prev);
-      const data = {name:t.name, data:JSON.stringify(t.players), updatedAt:t.updatedAt, deleted:false, device:DEVICE};
+      const data = {name:t.name, data:JSON.stringify(t.players), stats:t.gcStats?JSON.stringify(t.gcStats):'', updatedAt:t.updatedAt, deleted:false, device:DEVICE};
       const id = t.id, at = t.updatedAt, before = cloud.remoteAt[id];
       cloud.remoteAt[id] = at; cloud.remoteData[id] = data;
       // the promise finishes only when the server has it; offline, Firestore keeps it queued on the device
@@ -2636,10 +2637,50 @@ async function exportFull(btn, opt){
     pg = doc.addPage([W,H]);
     ctext('Scouting Report', W/2, 300, 34, reg);
     ctext(teamName, W/2, 352, 22, reg);
+    const GS = base.gcStats;
+    if(GS && GS.record) ctext(`Record: ${GS.record}`, W/2, 386, 14, reg);
     const nPA = hitters.reduce((k,h)=>k+h.st.pa,0);
-    ctext(`${hitters.length} hitter${hitters.length===1?'':'s'}, ${nPA} plate appearance${nPA===1?'':'s'}`, W/2, 386, 13, reg, C.muted);
-    if(opt) ctext(opt.label, W/2, 406, 11, reg, C.muted);
-    ctext(today, W/2, opt?424:406, 11, reg, C.muted);
+    const cy0 = GS && GS.record ? 414 : 386;
+    ctext(`${hitters.length} hitter${hitters.length===1?'':'s'}, ${nPA} plate appearance${nPA===1?'':'s'}`, W/2, cy0, 13, reg, C.muted);
+    if(opt) ctext(opt.label, W/2, cy0+20, 11, reg, C.muted);
+    ctext(today, W/2, opt?cy0+38:cy0+20, 11, reg, C.muted);
+
+    // season pitching and defense, when the team came from a GameChanger season file
+    if(GS && Array.isArray(GS.pitching) && GS.pitching.length){
+      pg = doc.addPage([W,H]);
+      ctext('Pitching Summary', W/2, M+14, 20, reg);
+      ctext('Whole season' + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
+      const ipTxt = o => `${Math.floor(o/3)}.${o%3}`, per7 = (n,o) => o ? (n*21/o).toFixed(2) : '-';
+      const PC = [['Player',120],['App',26],['IP',32],['BF',28],['H',24],['R',24],['BB',24],['SO',24],['HBP',28],['WHIP',34],['RA/7',34],['SO/7',34],['BB/7',34],['S%',34]];
+      const pk = (W-2*M) / PC.reduce((a,c)=>a+c[1],0); PC.forEach(c=>c[1]*=pk);
+      const list = GS.pitching.slice().sort((a,b)=>b.outs-a.outs);
+      const tot = {app:0,outs:0,bf:0,h:0,r:0,bb:0,so:0,hbp:0,pitches:0,strikes:0};
+      list.forEach(o=>Object.keys(tot).forEach(k=>tot[k]+=o[k]||0));
+      const row = (nm,o) => [nm, o.app, ipTxt(o.outs), o.bf, o.h, o.r, o.bb, o.so, o.hbp, o.outs?((o.h+o.bb)*3/o.outs).toFixed(2):'-', per7(o.r,o.outs), per7(o.so,o.outs), per7(o.bb,o.outs), o.pitches?(100*o.strikes/o.pitches).toFixed(1)+'%':'-'];
+      const rows = list.map(o=>row((o.num?'#'+o.num+' ':'')+o.name, o)); rows.push(row('TEAM TOTALS', tot));
+      const yEnd = table(M, M+60, PC, rows, {leftFirst:true, boldLast:true, rh:18, fs:7.4});
+      wrap('IP = innings pitched (outs / 3). RA/7 = runs allowed per 7 innings; GameChanger play-by-play does not mark runs as earned, so this counts every run while that pitcher was on the mound. WHIP = (hits + walks) per inning. S% = strikes / pitches.', reg, 7.5, W-2*M).forEach((l,k)=>text(l, M, yEnd+10+k*10, 7.5, reg, C.muted));
+    }
+    if(GS && GS.fielding && Array.isArray(GS.fielding.players) && GS.fielding.players.length){
+      pg = doc.addPage([W,H]);
+      ctext('Fielding Summary', W/2, M+14, 20, reg);
+      ctext('Whole season' + (GS.source ? ` (${GS.source})` : ''), W/2, M+40, 9, reg, C.muted);
+      const ORD = ['P','C','1B','2B','3B','SS','LF','CF','RF'];
+      const list = GS.fielding.players.slice().sort((a,b)=>(b.e||0)-(a.e||0) || a.name.localeCompare(b.name));
+      const rows = list.map(f=>[(f.num?'#'+f.num+' ':'')+f.name, f.e||0,
+        Object.entries(f.pos||{}).sort((a,b)=>b[1]-a[1] || ORD.indexOf(a[0])-ORD.indexOf(b[0])).map(([k,v])=>`${k} (${v})`).join(', ')]);
+      const FC = [['Name',170],['Errors',50],['Positions',W-2*M-220]];
+      // positions column is left-aligned, so draw the table by hand
+      let y = M+60;
+      const cell = (x,w,yy,txt,f,head,center) => { rect(x,yy,w,18,head?{color:C.head,borderColor:C.black,borderWidth:0.6}:{borderColor:C.black,borderWidth:0.6});
+        if(center) ctext(txt,x+w/2,yy+6,7.6,f); else text(fit(txt,f,7.6,w-6),x+3,yy+6,7.6,f); };
+      let x = M; FC.forEach(([h,w],j)=>{ cell(x,w,y,h,bold,true,j===1); x+=w; }); y+=18;
+      rows.forEach(r=>{ let x2 = M; FC.forEach(([h,w],j)=>{ cell(x2,w,y,String(r[j]),reg,false,j===1); x2+=w; }); y+=18; });
+      const sb = GS.fielding.sb||0, cs = GS.fielding.cs||0;
+      y += 22; text('Team Catching Performance', M, y, 13, bold); y += 20;
+      text(`Team catchers have thrown out ${cs} of ${sb+cs} potential base stealers (${sb+cs?(100*cs/(sb+cs)).toFixed(1):'0.0'}%).`, M, y, 10);
+      wrap('Positions show how many games each player was seen at that spot in the play-by-play (a player only shows at a position in games where a ball was hit to him there).', reg, 7.5, W-2*M).forEach((l,k)=>text(l, M, y+22+k*10, 7.5, reg, C.muted));
+    }
 
     // hitting summary
     const SC = [['Player',112],['PA',24],['AB',24],['H',22],['K',22],['BB',22],['HBP',25],['HR',22],['XBH',25],['SBA',25],['BA',30],['OBP',30],['SLG',30],['OPS',31],['K%',30],['BB%',30],['GB%',30],['Bunts',27]];
@@ -2875,33 +2916,39 @@ async function exportPDF(btn, opt){
     }
 
     function abGrid(p,from,top){
-      const cols=3, rows=Math.min(16, Math.floor((H-M-top)/21)), cw=(W-2*M)/cols, rh=(H-M-top)/rows, bw=9, bh=Math.min(10,(rh-3)/2);
+      // 4 columns of 14 at-bats (56 a page), 10 ball and 10 strike boxes each
+      const NB=10, cols=4, rows=Math.min(14, Math.floor((H-M-top)/21)), cw=(W-2*M)/cols, rh=(H-M-top)/rows, bw=7.6, bh=Math.min(10,(rh-3)/2);
+      const lead=20, fs=8;
       for(let k=0;k<cols*rows && from+k<p.abs.length;k++){
         const a=p.abs[from+k], c=Math.floor(k/rows), r=k%rows;
         const x=M+c*cw, y=top+r*rh;
-        ctext(from+k+1,x+7,y+bh-4,9,bold);
+        ctext(from+k+1,x+6,y+bh-4,from+k+1>99?7:8.5,bold);
         [['b','B',C.ball],['s','S',C.strike]].forEach(([kind,lab,col],j)=>{
           const yy=y+j*bh;
-          ctext(lab,x+19,yy+2,7,bold,col);
-          for(let b=0;b<BOXES;b++){
-            const bx=x+24+b*bw, v=a[kind][b];
+          ctext(lab,x+15.5,yy+2,6.5,bold,col);
+          // pitches past box 10 (long at-bats) are packed into the last box's corner as a "+"
+          const used = a[kind].filter(Boolean);
+          for(let b=0;b<NB;b++){
+            const bx=x+lead+b*bw, v=used[b];
             rect(bx,yy,bw,bh,{borderColor:C.line,borderWidth:0.6});
             if(v){ const vc = C.p[v.c-1] || C.ink;
-              if(v.c) ctext(v.c,bx+bw/2,yy+2,7,bold,vc); else pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:1.4,color:C.ink});
-              if(v.fl) text('F',bx+bw-3.6,yy+bh-5.2,4.5,bold,C.ink);
-              else if(v.sw) pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:Math.min(bw,bh)/2-0.6,borderColor:vc,borderWidth:0.8}); }
+              if(v.c) ctext(v.c,bx+bw/2,yy+2,6.5,bold,vc); else pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:1.3,color:C.ink});
+              if(v.fl) text('F',bx+bw-3.2,yy+bh-4.8,4,bold,C.ink);
+              else if(v.sw) pg.drawCircle({x:bx+bw/2,y:H-yy-bh/2,size:Math.min(bw,bh)/2-0.6,borderColor:vc,borderWidth:0.7}); }
           }
+          if(used.length>NB) text('+'+(used.length-NB),x+lead+NB*bw+0.5,yy+1,5,bold,C.muted);
         });
-        const rx=x+24+BOXES*bw+3, rw=cw-(24+BOXES*bw+3)-6;
+        const rx=x+lead+NB*bw+(a.b.filter(Boolean).length>NB||a.s.filter(Boolean).length>NB?8:2), rw=cw-(rx-x)-3;
         rect(rx,y,rw,2*bh,{borderColor:C.ink,borderWidth:0.6});
         if(isKL(a.result)){
-          const kx = rx+3, kw = bold.widthOfTextAtSize('K',8.5);
+          const kx = rx+2, kw = bold.widthOfTextAtSize('K',fs);
           pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(-1,0,0,1, 2*kx+kw, 0));
-          text('K',kx,y+bh-4,8.5,bold);
+          text('K',kx,y+bh-4,fs,bold);
           pg.pushOperators(PDFLib.popGraphicsState());
           const rest = String(a.result).trim().replace(/^(KL|ꓘ)/i,'');
-          if(rest) text(fit(rest,bold,8.5,rw-4-kw),kx+kw+1,y+bh-4,8.5,bold);
-        } else text(fit(a.result,bold,8.5,rw-4),rx+3,y+bh-4,8.5,bold);
+          if(rest) text(fit(rest,bold,fs,rw-3-kw),kx+kw+1,y+bh-4,fs,bold);
+        } else { let rs=fs; const rt=clean(a.result); while(rs>5.5 && bold.widthOfTextAtSize(rt,rs)>rw-3) rs-=0.5;
+          text(fit(rt,bold,rs,rw-3),rx+2,y+bh-4+(fs-rs)*0.4,rs,bold); }
       }
       return from+cols*rows;
     }
