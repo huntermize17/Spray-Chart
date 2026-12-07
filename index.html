@@ -143,6 +143,9 @@ main{max-width:1100px;margin:0 auto;padding:12px 16px 40px}
 .marktype button{display:flex;align-items:center;gap:6px;border:1.5px solid var(--line);background:transparent;border-radius:6px;padding:6px 10px;font-size:15px}
 .marktype button[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);font-weight:600}
 .marktype svg{width:16px;height:16px}
+.gctoggle{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:8px}
+.gctoggle button{border:1.5px solid var(--ink);background:var(--card);color:var(--ink);border-radius:6px;padding:5px 10px;font-size:14px;font-weight:600}
+.gctoggle button[aria-pressed="false"]{background:var(--ink);color:var(--card)}
 .hint{color:var(--muted);font-size:14px;margin:8px 0 0}
 #field .mkx rect,#field .mkx circle,#field .mkx polygon{stroke-dasharray:3 2;opacity:.8}
 
@@ -395,6 +398,11 @@ html.nozoom #field{touch-action:manipulation}
 .rpresets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .rpresets button{border:1.5px solid var(--ink);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 12px;font-weight:600;font-size:15px}
 .rpresets button.on{background:var(--ink);color:var(--card)}
+.rpresets button.part{border-style:dashed;background:var(--active)}
+.rlab{margin:4px 0 6px;font-family:var(--head);font-weight:700;font-size:16px;color:var(--muted)}
+.rpick summary{cursor:pointer;font-weight:600;padding:6px 0;margin-bottom:4px}
+.rdays .ryear{padding:6px 10px;background:var(--paper);font-family:var(--head);font-weight:700;font-size:15px;border-top:1px solid var(--line)}
+.rdays .ryear:first-child{border-top:0}
 .rdays{max-height:min(46vh,340px);overflow-y:auto;border:1px solid var(--line);border-radius:8px}
 .rdays label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid var(--line);font-size:16px;cursor:pointer}
 .rdays label:first-child{border-top:0}
@@ -410,7 +418,10 @@ header.top,main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-rig
 /* tablets and computers: field on the left, at-bats on the right, everything above it kept tight */
 @media (min-width:720px){
   .chartwrap{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);grid-template-areas:"info info" "field abs";align-items:start;gap:12px 16px}
-  .fieldcol{position:sticky;top:calc(var(--topzone) + 8px)}
+  /* the field side scrolls on its own; the page (info and at-bats) scrolls on the right */
+  .fieldcol{position:sticky;top:calc(var(--topzone) + 8px);max-height:calc(100vh - var(--topzone) - 16px);max-height:calc(100dvh - var(--topzone) - 16px);
+    overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;border-radius:10px;scrollbar-width:thin}
+  .homeapp .fieldcol{max-height:calc(100dvh - var(--topzone) - var(--hdr,60px) - 16px)!important}
   header.top{padding-top:8px;gap:10px}
   header.top h1{font-size:24px}
   #teamSel,#sunBtn,.tabs button{padding-top:4px;padding-bottom:4px;font-size:16px}
@@ -567,8 +578,11 @@ header.top,main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-rig
 <div class="sheet" id="rsheet" aria-hidden="true">
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="rsheetTitle">
     <h4 id="rsheetTitle">Which at-bats?</h4>
+    <p class="rlab">Seasons</p>
+    <div class="rpresets" id="rseasons"></div>
+    <p class="rlab">Or just recent games</p>
     <div class="rpresets" id="rpresets"></div>
-    <div class="rdays" id="rdays"></div>
+    <details class="rpick" id="rpick"><summary id="rpickSum">Pick game days</summary><div class="rdays" id="rdays"></div></details>
     <p class="hint" id="rnote" style="margin:8px 0 0"></p>
     <div class="btnrow"><button class="ghost" id="closeR">Cancel</button><button class="primary" id="makeR">Make PDF</button></div>
   </div>
@@ -622,7 +636,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-04n';
+const APP_VERSION = '2026-12-06c';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -721,7 +735,11 @@ function ensureCur(){
   if(!T().players.length) T().players.push(blankPlayer());
   if(!player()) T().cur = T().players[0].id;
   const p = player();
-  if(!p.abs.find(a=>a.id===T().curAB)) T().curAB = p.abs.length ? p.abs[p.abs.length-1].id : null;
+  if(!p.abs.find(a=>a.id===T().curAB)){
+    // with GameChanger marks hidden, start on the newest at-bat charted in the app
+    const vis = p.abs.filter(a=>!(S.hideGC && a.gc));
+    T().curAB = vis.length ? vis[vis.length-1].id : (S.hideGC ? null : (p.abs.length ? p.abs[p.abs.length-1].id : null));
+  }
 }
 
 /* ---------- field ---------- */
@@ -929,10 +947,12 @@ function firstPitch(p){
   });
   return {sw, tk, unk};
 }
+// GameChanger spray marks can be hidden on the field (this device only); marks charted in the app always show
+const gcHidden = a => S.hideGC && a.gc;
 function fieldSVG(p){
   let marks = '';
   p.abs.forEach((a,i)=>{
-    if(!a.mark) return;
+    if(!a.mark || gcHidden(a)) return;
     marks += `<g class="mk${a.id===T().curAB?' on':''}" data-ab="${a.id}">${shape(a.mark.t,a.mark.x,a.mark.y,i+1,isHit(a.result),a.id===T().curAB)}</g>`;
   });
   // spray lines from paper that aren't tied to an at-bat: drawn dashed, no number
@@ -978,6 +998,7 @@ function renderChart(){
   if(td.n){ const k = td.all.indexOf(Math.max(...td.all));
     headline = `${td.byHand ? ['Pulls','Goes up the middle on','Goes oppo on'][k] : ['Goes to left field on','Goes to center on','Goes to right field on'][k]} ${pct(td.all[k],td.n)} of ${td.n} ball${td.n===1?'':'s'} in play.`; }
   const posNote = positionNote(p);
+  const gcN = p.abs.filter(a=>a.gc && a.mark).length;
   const tallyNote = td.byHand ? '' : `<p class="hint">${p.bats==='S'?'Switch hitter, so this shows left, center, and right field.':'Set Bats to R or L on the Lineup tab to see pull and oppo.'}</p>`;
 
   const abs = p.abs.length ? p.abs.map((a,i)=>abCard(a,i)).reverse().join('')
@@ -1007,6 +1028,7 @@ function renderChart(){
           <div class="marktype" role="group" aria-label="Type of hit">
             ${[['GB','Ground ball'],['FB','Fly ball'],['LD','Line drive']].map(([k,l])=>`<button data-mt="${k}" aria-pressed="${S.markType===k}">${typeIcon(k)}${l}</button>`).join('')}
           </div>
+          ${gcN ? `<div class="gctoggle"><button id="gcToggle" aria-pressed="${!S.hideGC}">${S.hideGC?'Show':'Hide'} GameChanger marks</button><span class="hint" style="margin:0">${S.hideGC?`${gcN} GameChanger mark${gcN===1?' is':'s are'} hidden. App marks always show, and every mark still counts in the tendencies.`:`${gcN} on the field from GameChanger`}</span></div>` : ''}
           <p class="hint">Tap to mark where the ball went for the highlighted at-bat, even on top of other marks. Press and hold a mark to pick that at-bat; keep holding and slide to move it. Filled shapes are hits.${(p.sprays||[]).length?` Dashed shapes without a number are paper-chart lines not tied to an at-bat (${p.sprays.length}); they count in the tendencies. Hold one and let go to remove it.`:''}</p>
           <h4 class="tendh">Spray tendencies</h4>
           <p class="headline">${headline}</p>
@@ -1684,7 +1706,7 @@ function svgPt(svg, e){ const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y 
 const clampXY = loc => ({x:Math.round(Math.max(12,Math.min(388,loc.x))), y:Math.round(Math.max(14,Math.min(300,loc.y)))});
 function markNear(p, x, y){
   const c = [];
-  p.abs.forEach(a=>{ if(a.mark) c.push({kind:'ab', id:a.id, m:a.mark, d:Math.hypot(a.mark.x-x, a.mark.y-y)}); });
+  p.abs.forEach(a=>{ if(a.mark && !gcHidden(a)) c.push({kind:'ab', id:a.id, m:a.mark, d:Math.hypot(a.mark.x-x, a.mark.y-y)}); });
   (p.sprays||[]).forEach(m=>c.push({kind:'x', id:m.id, m, d:Math.hypot(m.x-x, m.y-y)}));
   const near = c.filter(o=>o.d < 20).sort((a,b)=>a.d-b.d);
   if(!near.length) return null;
@@ -1695,6 +1717,7 @@ function markNear(p, x, y){
 function placeMark(loc){
   const p = player();
   let a = p.abs.find(x=>x.id===T().curAB);
+  if(a && gcHidden(a)) a = null;   // never move a hidden GameChanger mark: a tap starts a new at-bat instead
   if(!a){ a = blankAB(); p.abs.push(a); T().curAB = a.id; }
   a.mark = {...clampXY(loc), t:S.markType};
   save(); render();
@@ -1898,6 +1921,7 @@ $('#app').addEventListener('click', e=>{
     const i = T().players.indexOf(player()), n = T().players.length;
     T().cur = T().players[(i + ((q('#next')||q('#next2'))?1:-1) + n) % n].id; T().curAB=null; save(); render(); return;
   }
+  if(q('#gcToggle')){ S.hideGC = !S.hideGC; if(S.hideGC){ const a = player().abs.find(x=>x.id===T().curAB); if(a && a.gc) T().curAB = null; } save(); render(); return; }
   if(el = q('[data-mt]')){ S.markType = el.dataset.mt; const a=player().abs.find(x=>x.id===T().curAB); if(a&&a.mark) a.mark.t=S.markType; save(); render(); return; }
   if(q('#newAB')){ const a=blankAB(); player().abs.push(a); T().curAB=a.id; save(); render(); return; }
   if(el = q('[data-del]')){ const p=player(); const i=p.abs.findIndex(a=>a.id===el.dataset.del);
@@ -2809,15 +2833,25 @@ function presetKeys(id){
   const n = id==='d7' ? 7 : 30, cut = new Date(); cut.setHours(0,0,0,0); cut.setDate(cut.getDate()-(n-1));
   return keys.filter(k=>keyDate(k) >= cut);
 }
+const yearsOf = info => [...new Set(info.keys.map(k=>k.slice(0,4)))].sort().reverse();
 function drawReport(){
   const {info, sel} = rpt;
   const same = arr => arr.length===sel.size && arr.every(k=>sel.has(k));
-  const years = [...new Set(info.keys.map(k=>k.slice(0,4)))].sort().reverse();
-  const presets = [['all','All dates'], ...(years.length>1 ? years.map(y=>['y'+y, y+' season']) : []), ['last','Last game day'],['d7','Last 7 days'],['d30','Last 30 days']];
+  const years = yearsOf(info);
+  const abIn = ks => ks.reduce((t,k)=>t+(k==='none'?info.none:(info.days.get(k)||0)),0);
+  // seasons: tap any mix of them; a season with only some of its days picked shows dashed
+  const seasonBtn = (id, label, ks) => { const on = ks.length && ks.every(k=>sel.has(k)), part = !on && ks.some(k=>sel.has(k));
+    return `<button data-rs="${id}" class="${on?'on':part?'part':''}" aria-pressed="${on}">${label} <small>(${abIn(ks)})</small></button>`; };
+  const allKeys = presetKeys('all');
+  $('#rseasons').innerHTML = `<button data-rp="all" class="${same(allKeys)?'on':''}" aria-pressed="${same(allKeys)}">All seasons</button>`
+    + years.map(y=>seasonBtn(y, y, info.keys.filter(k=>k.startsWith(y)))).join('')
+    + (info.none ? seasonBtn('none', 'No date', ['none']) : '');
+  const presets = [['last','Last game day'],['d7','Last 7 days'],['d30','Last 30 days']];
   $('#rpresets').innerHTML = presets.map(([id,l])=>`<button data-rp="${id}" class="${same(presetKeys(id))&&presetKeys(id).length?'on':''}">${l}</button>`).join('');
-  const fmt = k => keyDate(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year: keyDate(k).getFullYear()===new Date().getFullYear()?undefined:'numeric'});
-  $('#rdays').innerHTML = info.keys.map(k=>`<label><input type="checkbox" data-rd="${k}" ${sel.has(k)?'checked':''}>${fmt(k)}<span class="rc">${info.days.get(k)} at-bat${info.days.get(k)===1?'':'s'}</span></label>`).join('')
-    + (info.none ? `<label><input type="checkbox" data-rd="none" ${sel.has('none')?'checked':''}>No date (older at-bats)<span class="rc">${info.none} at-bat${info.none===1?'':'s'}</span></label>` : '');
+  const fmt = k => keyDate(k).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+  $('#rpickSum').textContent = `Pick game days (${info.keys.length})`;
+  $('#rdays').innerHTML = years.map(y=>`<div class="ryear">${y} season</div>` + info.keys.filter(k=>k.startsWith(y)).map(k=>`<label><input type="checkbox" data-rd="${k}" ${sel.has(k)?'checked':''}>${fmt(k)}<span class="rc">${info.days.get(k)} at-bat${info.days.get(k)===1?'':'s'}</span></label>`).join('')).join('')
+    + (info.none ? `<div class="ryear">No date</div><label><input type="checkbox" data-rd="none" ${sel.has('none')?'checked':''}>Older at-bats with no date<span class="rc">${info.none} at-bat${info.none===1?'':'s'}</span></label>` : '');
   const n = [...sel].reduce((t,k)=>t+(k==='none'?info.none:(info.days.get(k)||0)),0);
   $('#rnote').textContent = `${n} at-bat${n===1?'':'s'} picked. Steals, H&R, Sac and Drag tallies aren't dated, so they always cover all dates.`;
   $('#makeR').disabled = !n;
@@ -2827,6 +2861,16 @@ document.addEventListener('click', e=>{
   const t = e.target;
   const pb = t.closest && t.closest('[data-rp]');
   if(pb){ rpt.sel = new Set(presetKeys(pb.dataset.rp)); drawReport(); return; }
+  const sb = t.closest && t.closest('[data-rs]');
+  if(sb){
+    const id = sb.dataset.rs, ks = id==='none' ? ['none'] : rpt.info.keys.filter(k=>k.startsWith(id));
+    // when everything is picked, tapping a season means "just this season"
+    const all = presetKeys('all'), everything = all.length===rpt.sel.size && all.every(k=>rpt.sel.has(k));
+    if(everything) rpt.sel = new Set(ks);
+    else if(ks.every(k=>rpt.sel.has(k))) ks.forEach(k=>rpt.sel.delete(k));
+    else ks.forEach(k=>rpt.sel.add(k));
+    drawReport(); return;
+  }
   if(t.id==='closeR' || t.id==='rsheet'){ closeReport(); return; }
   if(t.id==='makeR'){
     const {kind, btn, info, sel} = rpt;
@@ -2841,6 +2885,11 @@ document.addEventListener('change', e=>{
 });
 function rangeLabel(sel, info){
   const ks = info.keys.filter(k=>sel.has(k)).sort();
+  const yrs = yearsOf(info).filter(y=>ks.some(k=>k.startsWith(y)));
+  if(ks.length && yrs.every(y=>info.keys.filter(k=>k.startsWith(y)).every(k=>sel.has(k)))){
+    const l = yrs.sort().join(' + ') + (yrs.length>1 ? ' seasons' : ' season');
+    return sel.has('none') ? `At-bats: ${l} + undated` : `At-bats: ${l}`;
+  }
   let l = !ks.length ? '' : ks.length===1 ? shortDay(ks[0]) : ks.length<=3 ? ks.map(shortDay).join(', ') : `${shortDay(ks[0])} - ${shortDay(ks[ks.length-1])} (${ks.length} days)`;
   if(sel.has('none')) l = l ? l+' + undated' : 'Undated at-bats';
   return 'At-bats: ' + l;
