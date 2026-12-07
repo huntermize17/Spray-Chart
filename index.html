@@ -648,7 +648,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-07b';
+const APP_VERSION = '2026-12-07c';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -3069,7 +3069,9 @@ async function exportPDF(btn, opt){
     let gridRh = 0;   // row height used on a hitter's first page, reused on his later pages so they look the same
     function abGrid(p,from,top,useRh){
       // 4 columns of 14 at-bats (56 a page), 10 ball and 10 strike boxes each
-      const NB=10, cols=4, rows=Math.min(14, Math.floor((H-M-top)/17)), cw=(W-2*M)/cols, rh=useRh || (H-M-top)/rows, bw=7.6, bh=Math.min(10,(rh-3)/2);
+      // first page: up to 14 rows under the field and stats. Later pages: same row spacing, as many rows as fit
+      const NB=10, cols=4, rows = useRh ? Math.max(1, Math.floor((H-M-top)/useRh)) : Math.min(14, Math.floor((H-M-top)/17)),
+        cw=(W-2*M)/cols, rh=useRh || (H-M-top)/rows, bw=7.6, bh=Math.min(10,(rh-3)/2);
       const lead=20, fs=8;
       for(let k=0;k<cols*rows && from+k<p.abs.length;k++){
         const a=p.abs[from+k], c=Math.floor(k/rows), r=k%rows;
