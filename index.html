@@ -575,6 +575,18 @@ header.top,main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-rig
     <div class="btnrow" style="justify-content:flex-end"><button class="ghost" id="closeC">Cancel</button></div>
   </div>
 </div>
+<div class="sheet" id="msheet" aria-hidden="true">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="msheetTitle">
+    <h4 id="msheetTitle">Merge two hitters</h4>
+    <p class="hint" style="margin:0 0 10px">For the same player listed twice, like "C. Crumpler" and "Cash Crumpler". All at-bats, spray marks, steals, H&amp;R, bunts and notes go to the hitter you keep, and the other one is removed from the lineup.</p>
+    <label class="lbl" for="mKeep" style="margin-top:0">Keep this hitter</label>
+    <select id="mKeep" class="ghost" style="width:100%"></select>
+    <label class="lbl" for="mFrom">Merge this hitter into him</label>
+    <select id="mFrom" class="ghost" style="width:100%"></select>
+    <p class="bkstatus ok" id="mNote" style="margin-top:12px"></p>
+    <div class="btnrow"><button class="ghost" id="closeM">Cancel</button><button class="primary" id="doMerge">Merge</button></div>
+  </div>
+</div>
 <div class="sheet" id="rsheet" aria-hidden="true">
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="rsheetTitle">
     <h4 id="rsheetTitle">Which at-bats?</h4>
@@ -636,7 +648,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-06d';
+const APP_VERSION = '2026-12-07a';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1171,7 +1183,7 @@ function renderLineup(){
       <p class="hint" style="margin:0 0 6px">${sorted?`Sorted by ${mode==='name'?`last name, ${dir>0?'A to Z':'Z to A'}`:`number, ${dir>0?'low to high':'high to low'}`}. The gray number on the left is still each hitter's spot in the order. <button class="backlink" data-lusort="order">Back to batting order</button> to drag hitters around.`:'Drag the handle by the number to move a hitter up or down. Tap <b>Name</b> or <b>#</b> to sort.'}</p>
       <div class="lu headrow"><span></span><button class="sorth${mode==='name'?' on':''}" data-lusort="name" aria-label="${sortLab('name')}">Name ${arrow('name')}</button><button class="sorth${mode==='num'?' on':''}" data-lusort="num" aria-label="${sortLab('num')}"># ${arrow('num')}</button><span class="opt">Pos</span><span class="opt">Bats</span><span class="opt">Throws</span><span></span></div>
       <div class="lulist">${rows}</div>
-      <div class="btnrow"><button class="primary" id="addP">Add batter</button></div>
+      <div class="btnrow"><button class="primary" id="addP">Add batter</button><button class="ghost" id="mergeP">Merge two hitters</button></div>
     </div>
     <div class="panel" style="margin-top:16px">
       <label class="lbl" style="margin-top:0">All teams</label>
@@ -1894,6 +1906,57 @@ document.addEventListener('keydown', e=>{
   const nh = document.querySelector(`.lu[data-p="${id}"] [data-drag]`); if(nh) nh.focus();
 });
 
+/* ---------- merge two hitters ---------- */
+const mLabel = (p,i) => `${i+1}. ${p.num?'#'+p.num+' ':''}${pName(p,i)} (${p.abs.length} at-bat${p.abs.length===1?'':'s'})`;
+function openMerge(){
+  const ps = T().players;
+  if(ps.length < 2){ alert('There need to be at least two hitters to merge.'); return; }
+  const opts = ps.map((p,i)=>`<option value="${p.id}">${esc(mLabel(p,i))}</option>`).join('');
+  $('#mKeep').innerHTML = opts; $('#mFrom').innerHTML = opts;
+  // start with the likeliest pair: two hitters with the same last name, the one with more at-bats kept
+  let a = 0, b = 1;
+  outer: for(let i=0;i<ps.length;i++) for(let j=i+1;j<ps.length;j++){
+    if(ps[i].name.trim() && ps[j].name.trim() && sameHitter(ps[i].name, ps[j].name)){ [a,b] = ps[i].abs.length >= ps[j].abs.length ? [i,j] : [j,i]; break outer; }
+  }
+  $('#mKeep').value = ps[a].id; $('#mFrom').value = ps[b].id;
+  mergeNote();
+  $('#msheet').classList.add('open'); $('#msheet').setAttribute('aria-hidden','false');
+}
+function closeMerge(){ $('#msheet').classList.remove('open'); $('#msheet').setAttribute('aria-hidden','true'); }
+function mergeNote(){
+  const ps = T().players, k = ps.find(p=>p.id===$('#mKeep').value), f = ps.find(p=>p.id===$('#mFrom').value);
+  const n = $('#mNote'), btn = $('#doMerge');
+  if(!k || !f || k===f){ n.className = 'bkstatus warn'; n.textContent = 'Pick two different hitters.'; btn.disabled = true; return; }
+  const ki = ps.indexOf(k), fi = ps.indexOf(f);
+  n.className = 'bkstatus ok';
+  n.textContent = `${pName(k,ki)} keeps his name and spot in the order and ends up with ${k.abs.length + f.abs.length} at-bats. ${pName(f,fi)} is removed from the lineup.`;
+  btn.disabled = false;
+}
+function doMerge(){
+  const t = T(), ps = t.players, k = ps.find(p=>p.id===$('#mKeep').value), f = ps.find(p=>p.id===$('#mFrom').value);
+  if(!k || !f || k===f) return;
+  // fill in anything the kept hitter is missing
+  ['num','pos','bats','throws','runner'].forEach(x=>{ if(!k[x] && f[x]) k[x] = f[x]; });
+  if(!k.name.trim()) k.name = f.name;
+  const fn = String(f.notes||'').trim();
+  if(fn && !String(k.notes||'').includes(fn)) k.notes = k.notes ? k.notes + '\n' + fn : fn;
+  k.abs = k.abs.concat(f.abs);
+  if(k.abs.every(a=>a.ts)) k.abs.sort((x,y)=>x.ts-y.ts);   // in date order when every at-bat has a date
+  if((f.sprays||[]).length) k.sprays = (k.sprays||[]).concat(f.sprays);
+  ['steals','hitruns'].forEach(x=>{ if((f[x]||[]).length) k[x] = (k[x]||[]).concat(f[x]); });
+  k.sacN = (k.sacN||0) + (f.sacN||0); k.dragN = (k.dragN||0) + (f.dragN||0);
+  const n = f.abs.length;
+  t.players = ps.filter(p=>p!==f);
+  if(t.cur===f.id) t.cur = k.id;
+  closeMerge(); save(); render();
+  alert(`Merged. ${pName(k, t.players.indexOf(k))} now has ${k.abs.length} at-bat${k.abs.length===1?'':'s'} (${n} added).`);
+}
+$('#mKeep').addEventListener('change', mergeNote);
+$('#mFrom').addEventListener('change', mergeNote);
+$('#closeM').onclick = closeMerge;
+$('#doMerge').onclick = doMerge;
+$('#msheet').addEventListener('click', e=>{ if(e.target.id==='msheet') closeMerge(); });
+
 /* ---------- events ---------- */
 function addTeam(){
   const t = blankTeam(); S.teams.push(t); S.teamId = t.id; S.tab = 'lineup'; save(); render();
@@ -1962,6 +2025,7 @@ $('#app').addEventListener('click', e=>{
     S.luSort = m==='order' ? 'order' : cur===m ? m+'-d' : cur===m+'-d' ? 'order' : m;
     save(); render(); return;
   }
+  if(q('#mergeP')){ openMerge(); return; }
   if(q('#addP')){ T().players.push(blankPlayer()); save(); render(); return; }
   if(el = q('[data-rm]')){ const i=T().players.findIndex(p=>p.id===el.dataset.rm), p=T().players[i];
     if(confirm(`Remove ${pName(p,i)}${p.abs.length?` and ${p.abs.length} at-bat(s)`:''}?`)){ T().players.splice(i,1); save(); render(); } return; }
