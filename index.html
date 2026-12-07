@@ -648,7 +648,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-07a';
+const APP_VERSION = '2026-12-07b';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1438,6 +1438,7 @@ function snapErr(err){
 function fromRemote(id, r, loc){
   const t = {id, name:r.name||'', players:JSON.parse(r.data||'[]'), cur:loc?loc.cur:null, curAB:loc?loc.curAB:null, updatedAt:r.updatedAt||0};
   try{ if(r.stats) t.gcStats = JSON.parse(r.stats); else if(loc && loc.gcStats && r.stats===undefined) t.gcStats = loc.gcStats; }catch(e){}
+  try{ if(r.removed) t.removedNames = JSON.parse(r.removed); else if(loc && loc.removedNames && r.removed===undefined) t.removedNames = loc.removedNames; }catch(e){}
   t.players.forEach(p=>p.abs.forEach(a=>['b','s'].forEach(k=>{ a[k] = Array.from({length:Math.max(BOXES,a[k].length)},(_,i)=>a[k][i]||null); })));
   markPaperImports(t);
   t._sig = teamSig(t);
@@ -1508,7 +1509,7 @@ async function upload(){
     if((t.updatedAt||0) > (cloud.remoteAt[t.id]||0)){
       const prev = cloud.remoteData[t.id];
       if(prev) keepHistory(t.id, prev);
-      const data = {name:t.name, data:JSON.stringify(t.players), stats:t.gcStats?JSON.stringify(t.gcStats):'', updatedAt:t.updatedAt, deleted:false, device:DEVICE};
+      const data = {name:t.name, data:JSON.stringify(t.players), stats:t.gcStats?JSON.stringify(t.gcStats):'', removed:JSON.stringify(t.removedNames||[]), updatedAt:t.updatedAt, deleted:false, device:DEVICE};
       const id = t.id, at = t.updatedAt, before = cloud.remoteAt[id];
       cloud.remoteAt[id] = at; cloud.remoteData[id] = data;
       // the promise finishes only when the server has it; offline, Firestore keeps it queued on the device
@@ -1906,6 +1907,29 @@ document.addEventListener('keydown', e=>{
   const nh = document.querySelector(`.lu[data-p="${id}"] [data-drag]`); if(nh) nh.focus();
 });
 
+/* ---------- hitters removed from the lineup stay out of every report ---------- */
+// names in a team's GameChanger season stats (pitching and fielding, every season)
+function gcEntries(t){
+  const G = t.gcStats; if(!G) return [];
+  const all = [G, ...Object.values(G.seasons||{})];
+  return all.flatMap(g=>[...(g.pitching||[]), ...((g.fielding&&g.fielding.players)||[])].map(o=>o.name||''));
+}
+// true when this name belongs to someone removed from the lineup (and nobody on the lineup now has that name)
+function isRemoved(t, name){
+  const gone = t.removedNames || [];
+  if(!name || !gone.length) return false;
+  if(t.players.some(p=>p.name.trim() && sameHitter(p.name, name))) return false;
+  return gone.some(n=>sameHitter(n, name));
+}
+function statsWithoutRemoved(t, G){
+  if(!G || !(t.removedNames||[]).length) return G;
+  const keep = o => !isRemoved(t, o.name);
+  const out = {...G};
+  if(Array.isArray(G.pitching)) out.pitching = G.pitching.filter(keep);
+  if(G.fielding && Array.isArray(G.fielding.players)) out.fielding = {...G.fielding, players:G.fielding.players.filter(keep)};
+  return out;
+}
+
 /* ---------- merge two hitters ---------- */
 const mLabel = (p,i) => `${i+1}. ${p.num?'#'+p.num+' ':''}${pName(p,i)} (${p.abs.length} at-bat${p.abs.length===1?'':'s'})`;
 function openMerge(){
@@ -2028,7 +2052,10 @@ $('#app').addEventListener('click', e=>{
   if(q('#mergeP')){ openMerge(); return; }
   if(q('#addP')){ T().players.push(blankPlayer()); save(); render(); return; }
   if(el = q('[data-rm]')){ const i=T().players.findIndex(p=>p.id===el.dataset.rm), p=T().players[i];
-    if(confirm(`Remove ${pName(p,i)}${p.abs.length?` and ${p.abs.length} at-bat(s)`:''}?`)){ T().players.splice(i,1); save(); render(); } return; }
+    const gcHas = p.name.trim() && gcEntries(T()).some(n=>sameHitter(n, p.name));
+    if(confirm(`Remove ${pName(p,i)}${p.abs.length?` and ${p.abs.length} at-bat(s)`:''}?${gcHas?`\n\nHis season pitching and fielding stats will also be left out of the reports.`:''}`)){
+      if(p.name.trim()) T().removedNames = [...new Set([...(T().removedNames||[]), p.name.trim()])];
+      T().players.splice(i,1); save(); render(); } return; }
   if(el = q('#pdf')){ openReport('pdf', el); return; }
   if(el = q('#scout')){ openReport('scout', el); return; }
   if(el = q('[data-addcount]')){ openCount(el.dataset.addcount, el.dataset.l); return; }
@@ -2121,9 +2148,10 @@ function mergeFile(inc){
   const n = countData([src]);
   if(!confirm(`Add ${n.abs} at-bat(s) from "${src.name||'the file'}" to ${tName(dst, S.teams.indexOf(dst))}?\n\nHitters are matched by name. At-bats already on the team are skipped.`)) return;
   const abKey = a => `${a.ts||''}|${a.result||''}|${[...a.b,...a.s].filter(Boolean).length}|${a.mark?a.mark.t:''}`;
-  let added = 0, skipped = 0, newP = 0, overlap = 0;
+  let added = 0, skipped = 0, newP = 0, overlap = 0, removedSkip = 0;
   src.players.forEach(sp=>{
     if(!sp.abs.length && !(sp.steals||[]).length) return;
+    if(isRemoved(dst, sp.name)){ removedSkip++; return; }   // removed from this lineup on purpose: don't bring him back
     let dp = dst.players.find(p=>sameHitter(p.name, sp.name));
     if(!dp){
       dp = dst.players.find(p=>!p.name.trim() && !p.num && !p.abs.length);
@@ -2159,7 +2187,7 @@ function mergeFile(inc){
   }
   touch(dst); S.teamId = dst.id; dst.cur = null; dst.curAB = null;
   save(); render();
-  alert(`Added ${added} at-bat(s)${newP?`, ${newP} new hitter(s)`:''}.${skipped?`\n${skipped} at-bat(s) were already on the team and were skipped.`:''}${overlap?`\nSteals and bunt tallies were not added for ${overlap} hitter(s) because part of the file was already on the team.`:''}`);
+  alert(`Added ${added} at-bat(s)${newP?`, ${newP} new hitter(s)`:''}.${skipped?`\n${skipped} at-bat(s) were already on the team and were skipped.`:''}${overlap?`\nSteals and bunt tallies were not added for ${overlap} hitter(s) because part of the file was already on the team.`:''}${removedSkip?`\n${removedSkip} hitter(s) you removed from this lineup were left out.`:''}`);
 }
 
 /* ---------- import spray charts from photos (Firebase AI Logic + Gemini) ---------- */
@@ -2803,6 +2831,7 @@ function reportFront(doc, PL, reg, bold, base, team, ti, opt){
       const yrs = [...new Set([...opt.sel].filter(k=>k!=='none').map(k=>k.slice(0,4)))];
       if(yrs.length===1 && GS.seasons[yrs[0]]) GS = GS.seasons[yrs[0]];
     }
+    GS = statsWithoutRemoved(base, GS);
     if(GS && GS.record) ctext(`${GS.season ? GS.season+' record' : 'Record'}: ${GS.record}`, W/2, 386, 14, reg);
     const nPA = hitters.reduce((k,h)=>k+h.st.pa,0);
     const cy0 = GS && GS.record ? 414 : 386;
