@@ -636,7 +636,7 @@ function readFirebaseSetup(){
 let FIREBASE_CONFIG = readFirebaseSetup();
 const CAN_FETCH_CONFIG = /^https?:/.test(location.protocol);
 
-const APP_VERSION = '2026-12-06c';
+const APP_VERSION = '2026-12-06d';
 const KEY = 'sprayChart.v1';
 const BOXES = 12;        // boxes kept per row in the saved data
 const SHOW_BOXES = 10;   // boxes shown per row (an at-bat that already uses boxes 11-12 still shows them)
@@ -1039,7 +1039,8 @@ function renderChart(){
       </section>
     </div>`;
   keepOrder();
-  requestAnimationFrame(()=>{ fitOrder(); fitField(); keepOrder(); });
+  sizeFieldCol();
+  requestAnimationFrame(()=>{ fitOrder(); fitField(); keepOrder(); sizeFieldCol(); });
 }
 // shrink the names in the batting order strip a little at a time until all nine fit without cutting off
 // put the hitter strip back where it was, then make sure the selected hitter is showing
@@ -1080,8 +1081,19 @@ function fitField(){
 // keep track of the header's height so things that stick below it line up
 (()=>{ const set = ()=>{ const h = document.querySelector('header.top'); if(h) document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px'); };
   set(); if(window.ResizeObserver){ const h = document.querySelector('header.top'); if(h) new ResizeObserver(set).observe(h); } addEventListener('resize', set); })();
+// the field side scrolls on its own: keep its box ending at the bottom of the screen wherever it sits.
+// Before the page is scrolled it starts lower down (under the hitter strip), so it has to be shorter
+// then, or its bottom part would be off screen and only reachable by scrolling the whole page.
+let colRaf = 0;
+function sizeFieldCol(){
+  const c = document.querySelector('.fieldcol'); if(!c) return;
+  if(getComputedStyle(c).position!=='sticky'){ c.style.removeProperty('max-height'); return; }
+  const top = c.getBoundingClientRect().top;
+  c.style.setProperty('max-height', Math.max(200, innerHeight - top - 8) + 'px', 'important');
+}
+addEventListener('scroll', ()=>{ if(!colRaf) colRaf = requestAnimationFrame(()=>{ colRaf = 0; sizeFieldCol(); }); }, {passive:true});
 let fitTimer;
-addEventListener('resize', ()=>{ clearTimeout(fitTimer); fitTimer = setTimeout(()=>{ fitOrder(); fitField(); }, 120); });
+addEventListener('resize', ()=>{ clearTimeout(fitTimer); fitTimer = setTimeout(()=>{ fitOrder(); fitField(); sizeFieldCol(); }, 120); });
 if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>{ fitOrder(); fitField(); });
 function boxBtn(a,kind,i){
   const v = a[kind][i];
